@@ -4,19 +4,23 @@ This is a prototype of a *pure* approval workflow based secret store.
 
 Typically, an approval workflow is a method of adding security to a secret
 store that returns a wrapped token instead of the actual secret. The
-requester then waits for an approval by some kind of admin user, 
+requester then waits for an approval by some kind of admin user, after which
+point they may request their secrets.
+
+In this prototype, we don't use any authentication, and rely purely on the
+approval.
 
 # Use-Case
 
-_Pedantically speaking, **none**, because this is a prototype! Don't expose this
-to the internet!_
+_Pedantically speaking, **none**, because this is a prototype! Don't use it for
+anything important! Definitely don't expose it to the internet!_
 
 But this is *designed* to solve a lightweight bootstrapping problem in a
 homelab. For example:
 * The of SSH keys a new VM's default user should accept
 * DB credentials for an internal app
 * API keys
-* Short-lived TLS private keys + certs
+* Maybe even short-lived TLS private keys + certs?
 
 Especially information early on in setting up a new host.
 
@@ -86,7 +90,7 @@ Back in your request window, you should see something like this:
 
 # TODO
 
-This is incomplete! I still need to implement:
+This is hugely incomplete! I still need to implement:
 * Notification (right now you have to watch the logs). Probably
   webhook-based.
 * Web UI for approval. Webhook should send a link to approve or deny.
