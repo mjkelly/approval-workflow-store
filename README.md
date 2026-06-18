@@ -28,7 +28,9 @@ Especially information early on in setting up a new host.
 
 The distinction vs existing approval workflows is that we aren't actually
 authenticating *and* waiting on an approval. We are allowing anonymous usage
-(presumably from inside your LAN). We expect approvals will come quickly.
+(presumably from inside your LAN). And we expect approvals will come quickly --
+quickly enough that we just hang the HTTP request until an approval or denial
+comes.
 
 # Alternatives
 
