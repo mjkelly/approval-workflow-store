@@ -79,7 +79,7 @@ curl -s --max-time 900 -H X-Hostname:$(hostname -f) -H X-Comment:my-metadata loc
 
 Watch the logs for the request UUID, then in another terminal, approve it:
 ```
-curl -s -H X-Comment:approval-comment localhost:8100/approve/<UUID>
+curl -s -H X-Comment:approval-comment localhost:8200/approve/<UUID>
 ```
 
 Back in your request window, you should see something like this:
