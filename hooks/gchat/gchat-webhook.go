@@ -14,7 +14,7 @@ type msg struct {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Println("Usage: go run webhook.go <message>")
+		fmt.Printf("Usage: %s <message>\n", os.Args[0])
 		return
 	}
 	host, _ := os.Hostname()
