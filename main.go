@@ -55,8 +55,8 @@ type Request struct {
 	Time string `json:"time"`
 	// Client who made the request
 	ClientIP string `json:"client-ip"`
-	// User-provided: ID of the resource requested.
-	ID string `json:"id"`
+	// User-provided: path of the resource requested. This corresponds to a path on disk.
+	Path string `json:"path"`
 	// User-provided: hostname of the requester.
 	Hostname string `json:"hostname"`
 	Comment  string `json:"comment"`
@@ -80,18 +80,19 @@ type Response struct {
 const REVIEW_TMPL_NAME = "review.html"
 const REVIEW_TMPL = `<html>
   <head>
-    <title>Review Request for {{ .Request.ID }}</title>
+    <title>Review Request for {{ .Request.Path }}</title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
   </head>
   <body >
-    <h1>Review Request for {{ .Request.ID }}</h1>
+    <h1>Review Request for {{ .Request.Path }}</h1>
     <p>
-		<b>Request ID (path):</b> {{ .Request.ID }}<br>
+		<b>Requested resource path:</b> {{ .Request.Path }}<br>
 		<b>Request Time:</b> {{ .Request.Time }}<br>
 		<b>Comment:</b> {{ .Request.Comment }}<br>
 		<b>From IP:</b> {{ .Request.ClientIP }}<br>
 		<b>From Hostname (client provided):</b> {{ .Request.Hostname }}<br>
+		<b>Request UUID:</b> {{ .Request.UUID }}<br>
 	</p>
 	<form method="POST" action="/review/{{ .Request.UUID }}">
 		<input type="hidden" name="display" value="html">
@@ -105,12 +106,12 @@ const REVIEW_TMPL = `<html>
 const POST_REVIEW_TMPL_NAME = "post_review.html"
 const POST_REVIEW_TMPL = `<html>
   <head>
-    <title>Review Done for {{ .ID }}</title>
+    <title>Review Done for {{ .UUID }}</title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
   </head>
   <body >
-    <h1>Review Done for {{ .ID }}</h1>
+    <h1>Review Done for {{ .UUID }}</h1>
 	<p>Your response: <b>{{ .Action }}</b></p>
 	<p>You can close this window.</p>
   </body>
@@ -120,12 +121,12 @@ const POST_REVIEW_TMPL = `<html>
 const REVIEW_ERR_TMPL_NAME = "review_err.html"
 const REVIEW_ERR_TMPL = `<html>
   <head>
-    <title>Error reviewing {{ .ID }}</title>
+    <title>Error reviewing {{ .UUID }}</title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
   </head>
   <body >
-    <h1>Error reviewing {{ .ID }}</h1>
+    <h1>Error reviewing {{ .UUID }}</h1>
 	<p style="color: red;">Error: {{ .Error }}</p>
   </body>
 </html>
@@ -152,32 +153,32 @@ func (s *Server) RequestHandler(c *gin.Context) {
 	s.responses.Delete(request.UUID)
 
 	if approved {
-		dataPath := path.Join(s.DataDir, request.ID)
+		dataPath := path.Join(s.DataDir, request.Path)
 		data, err := os.ReadFile(dataPath)
 		if err != nil {
 			c.JSON(http.StatusNotFound, gin.H{
-				"id":    request.UUID,
-				"uuid":  request.ID,
+				"uuid":  request.UUID,
+				"path":  request.Path,
 				"error": "not found",
 			})
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{
-			"id":   request.UUID,
-			"uuid": request.ID,
+			"uuid": request.UUID,
+			"path": request.Path,
 			"data": string(data),
 		})
 	} else {
 		c.JSON(http.StatusForbidden, gin.H{
-			"id":    request.UUID,
-			"uuid":  request.ID,
+			"uuid":  request.UUID,
+			"path":  request.Path,
 			"error": "access denied",
 		})
 	}
 }
 
 func (s *Server) SaveRequest(c *gin.Context) (Request, error) {
-	id := c.Param("id")
+	path_ := c.Param("path")
 	hostname := c.Request.Header.Get("X-Hostname")
 	hostname = hostname[:min(len(hostname), MAX_HEADER_LEN)]
 	comment := c.Request.Header.Get("X-Comment")
@@ -189,17 +190,17 @@ func (s *Server) SaveRequest(c *gin.Context) (Request, error) {
 		Time:     time.Now().Format(time.RFC3339),
 		ClientIP: c.ClientIP(),
 		// From the user
-		ID:       id,
+		Path:     path_,
 		Hostname: hostname,
 		Comment:  comment,
 	}
-	path := path.Join(s.RequestDir, data.UUID)
+	fsPath := path.Join(s.RequestDir, data.UUID)
 
 	jsonData, err := json.Marshal(data)
 	if err != nil {
 		return Request{}, err
 	}
-	err = os.WriteFile(path, jsonData, 0600)
+	err = os.WriteFile(fsPath, jsonData, 0600)
 	if err != nil {
 		return Request{}, err
 	}
@@ -207,33 +208,33 @@ func (s *Server) SaveRequest(c *gin.Context) (Request, error) {
 }
 
 func (s *Server) ApproveHandler(c *gin.Context) {
-	id := c.Param("request")
+	uuid := c.Param("request")
 	action := c.PostForm("action")
 	display := c.PostForm("display")
 	comment := c.PostForm("comment")
 	response := Response{
 		Approve:  action == "approve",
-		ReqUUID:  id,
+		ReqUUID:  uuid,
 		ClientIP: c.ClientIP(),
 		Comment:  comment,
 	}
-	log.Printf("ApproveHandler: action=%s for req UUID=%s", action, id)
-	log.Printf("ApproveHandler: checking for value in %s", id)
+	log.Printf("ApproveHandler: action=%s for req UUID=%s", action, uuid)
+	log.Printf("ApproveHandler: checking for value in %s", uuid)
 	err := s.saveResponse(c, &response)
 	if err != nil {
 		// Error either in HTML or JSON
 		s.writeReviewError(c,
 			display,
 			gin.H{
-				"ID":    id,
+				"UUID":  uuid,
 				"Error": err.Error(),
 			})
 		return
 	}
-	if val, ok := s.responses.Load(id); ok {
-		log.Printf("ApproveHandler: notifying %s - got %+v", id, val.(chan bool))
+	if val, ok := s.responses.Load(uuid); ok {
+		log.Printf("ApproveHandler: notifying %s - got %+v", uuid, val.(chan bool))
 		val.(chan bool) <- response.Approve
-		log.Printf("ApproveHandler: done notifying %s", id)
+		log.Printf("ApproveHandler: done notifying %s", uuid)
 	}
 
 	// Successful response, either in HTML or JSON.
@@ -241,14 +242,14 @@ func (s *Server) ApproveHandler(c *gin.Context) {
 		c,
 		display,
 		gin.H{
-			"ID":     id,
+			"UUID":   uuid,
 			"Action": action,
 		},
 	)
 }
 
 func (s *Server) writePostReview(c *gin.Context, display string, obj any) {
-	code := http.StatusInternalServerError
+	code := http.StatusOK
 	if display == "html" {
 		c.Render(code,
 			render.HTML{
@@ -262,7 +263,7 @@ func (s *Server) writePostReview(c *gin.Context, display string, obj any) {
 }
 
 func (s *Server) writeReviewError(c *gin.Context, display string, obj any) {
-	code := http.StatusOK
+	code := http.StatusInternalServerError
 	if display == "html" {
 		c.Render(code,
 			render.HTML{
@@ -323,7 +324,7 @@ func (s *Server) runRequestHook(request *Request) error {
 	}
 	arg := fmt.Sprintf("Request ID %s for %s from %s: %s",
 		request.UUID,
-		request.ID,
+		request.Path,
 		request.ClientIP,
 		request.ReviewLink())
 	log.Printf("Running hook command: %s %s", *hookCmd, arg)
@@ -374,7 +375,7 @@ func (s *Server) Run() error {
 	s.reviewErrTmpl = template.Must(template.New(REVIEW_ERR_TMPL_NAME).Parse(REVIEW_ERR_TMPL))
 
 	router := gin.Default()
-	router.GET("/request/:id", s.RequestHandler)
+	router.GET("/request/:path", s.RequestHandler)
 	router.POST("/review/:request", s.ApproveHandler)
 	router.GET("/review/:request", s.ReviewHTMLHandler)
 	return router.Run(*addrFlag)
