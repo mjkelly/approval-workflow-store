@@ -1,3 +1,5 @@
 /requests
 /data
 /approval-workflow-store
+/gchat-webhook
+.env

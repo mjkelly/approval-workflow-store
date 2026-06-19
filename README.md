@@ -57,14 +57,10 @@ environment, you might not know your new VM's IP or hostname yet.
 
 # Setup/Usage
 
-Build it:
+Build it and run it:
 ```
 go build
-```
-
-Run it (and maybe bind to 0.0.0.0 if you want to allow external requests):
-```
-./approval-workflow-store [--addr 0.0.0.0:8200]
+./approval-workflow-store
 ```
 
 Put something in the data directory:
@@ -79,10 +75,14 @@ curl -s --max-time 900 -H X-Hostname:$(hostname -f) -H X-Comment:my-metadata loc
 
 Watch the logs for the request UUID, then in another terminal, approve it:
 ```
-curl -s -H X-Comment:approval-comment localhost:8200/approve/<UUID>
+url -s -X POST -d 'action=approve' localhost:8200/review/<UUID>
+```
+or
+```
+url -s -X POST -d 'action=deny' localhost:8200/review/<UUID>
 ```
 
-Back in your request window, you should see something like this:
+Back in your request window, you should see something like this if you approved:
 ```
 {
   "data": "my special data\n",
@@ -90,16 +90,20 @@ Back in your request window, you should see something like this:
 }
 ```
 
+# Request Hooks (Notifications)
+
+You can set `--request-hook` to trigger a command when a request is made. I've
+included an example with `gchat-webhook.go`. Example command:
+
+```
+go build
+go build hooks/gchat/gchat-webhook.go
+source ./.env && ./approval-workflow-store --request-hook ./gchat-webhook
+```
+
 # TODO
 
-This is hugely incomplete! I still need to implement:
-* Notification (right now you have to watch the logs). Probably
-  webhook-based.
-* Web UI for approval. Webhook should send a link to approve or deny.
-    * How to handle auth here? Can it be linked to the notification? (Just send
-      a special URL with a key.)
-* Implement denials. (Right now it's fine, you just let the request hang, but
-  it would be nice to permanently close it.)
+This is incomplete! I still need to implement:
 * Figure out if we'll ever use the UUID-based log files we keep in `requests/`.
 * Probably a more complex flow -- rather than one-shot requests, probably
   request a role by name, get a token back, use it to request as much as you
