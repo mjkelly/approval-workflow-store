@@ -27,6 +27,9 @@ var (
 	hookCmd        *string = pflag.String("request-hook", "", "If set, we run this command with a single text arg when we get an approval request; not a command line, just a command name")
 )
 
+// We trim user-provided headers to this length before writing them
+const MAX_HEADER_LEN = 256
+
 func usage() {
 	pflag.PrintDefaults()
 }
@@ -84,7 +87,11 @@ const REVIEW_TMPL = `<html>
   <body >
     <h1>Review Request for {{ .Request.ID }}</h1>
     <p>
-		<pre>{{ .Request }}</pre>
+		<b>Request ID (path):</b> {{ .Request.ID }}<br>
+		<b>Request Time:</b> {{ .Request.Time }}<br>
+		<b>Comment:</b> {{ .Request.Comment }}<br>
+		<b>From IP:</b> {{ .Request.ClientIP }}<br>
+		<b>From Hostname (client provided):</b> {{ .Request.Hostname }}<br>
 	</p>
 	<form method="POST" action="/review/{{ .Request.UUID }}">
 		<input type="hidden" name="display" value="html">
@@ -172,7 +179,10 @@ func (s *Server) RequestHandler(c *gin.Context) {
 func (s *Server) SaveRequest(c *gin.Context) (Request, error) {
 	id := c.Param("id")
 	hostname := c.Request.Header.Get("X-Hostname")
+	hostname = hostname[:min(len(hostname), MAX_HEADER_LEN)]
 	comment := c.Request.Header.Get("X-Comment")
+	comment = comment[:min(len(comment), MAX_HEADER_LEN)]
+
 	data := Request{
 		// From the server
 		UUID:     uuid.NewString(),
