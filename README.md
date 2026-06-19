@@ -75,11 +75,11 @@ curl -s --max-time 900 -H X-Hostname:$(hostname -f) -H X-Comment:my-metadata loc
 
 Watch the logs for the request UUID, then in another terminal, approve it:
 ```
-url -s -X POST -d 'action=approve' localhost:8200/review/<UUID>
+curl -s -X POST -d 'action=approve' localhost:8200/review/<UUID>
 ```
 or
 ```
-url -s -X POST -d 'action=deny' localhost:8200/review/<UUID>
+curl -s -X POST -d 'action=deny' localhost:8200/review/<UUID>
 ```
 
 Back in your request window, you should see something like this if you approved:
