@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,7 +51,7 @@ type Server struct {
 }
 
 type Request struct {
-	// UUID is the identifier the server assigns to the request.
+	// UUID is the identifier the server assigns to the request. We send this back to the client.
 	UUID string `json:"uuid"`
 	// When the server received the request
 	Time string `json:"time"`
@@ -60,10 +62,13 @@ type Request struct {
 	// User-provided: hostname of the requester.
 	Hostname string `json:"hostname"`
 	Comment  string `json:"comment"`
+
+	// Any approval must include this token. It is never sent to the client.
+	ApprovalToken string
 }
 
 func (r *Request) ReviewLink() string {
-	return fmt.Sprintf("%s/review/%s", *reviewLinkBase, r.UUID)
+	return fmt.Sprintf("%s/review/%s?token=%s", *reviewLinkBase, r.UUID, r.ApprovalToken)
 }
 
 type Response struct {
@@ -96,6 +101,7 @@ const REVIEW_TMPL = `<html>
 	</p>
 	<form method="POST" action="/review/{{ .Request.UUID }}">
 		<input type="hidden" name="display" value="html">
+		<input type="hidden" name="token" value="{{ .Token }}">
 		<button type="submit" name="action" value="approve">Approve</button>
 		<button type="submit" name="action" value="deny">Deny</button>
 	</form>
@@ -184,11 +190,20 @@ func (s *Server) SaveRequest(c *gin.Context) (Request, error) {
 	comment := c.Request.Header.Get("X-Comment")
 	comment = comment[:min(len(comment), MAX_HEADER_LEN)]
 
+	tokenBytes := make([]byte, 32)
+	_, err := rand.Read(tokenBytes)
+	if err != nil {
+		return Request{}, err
+	}
+	token := base64.URLEncoding.EncodeToString(tokenBytes)
+
 	data := Request{
 		// From the server
 		UUID:     uuid.NewString(),
 		Time:     time.Now().Format(time.RFC3339),
 		ClientIP: c.ClientIP(),
+		// Any approval must include this string
+		ApprovalToken: token,
 		// From the user
 		Path:     path_,
 		Hostname: hostname,
@@ -212,6 +227,7 @@ func (s *Server) ApproveHandler(c *gin.Context) {
 	action := c.PostForm("action")
 	display := c.PostForm("display")
 	comment := c.PostForm("comment")
+	clientToken := c.PostForm("token")
 	response := Response{
 		Approve:  action == "approve",
 		ReqUUID:  uuid,
@@ -220,11 +236,12 @@ func (s *Server) ApproveHandler(c *gin.Context) {
 	}
 	log.Printf("ApproveHandler: action=%s for req UUID=%s", action, uuid)
 	log.Printf("ApproveHandler: checking for value in %s", uuid)
-	err := s.saveResponse(c, &response)
+	err := s.saveResponse(&response, clientToken)
 	if err != nil {
 		// Error either in HTML or JSON
 		s.writeReviewError(c,
 			display,
+			http.StatusForbidden,
 			gin.H{
 				"UUID":  uuid,
 				"Error": err.Error(),
@@ -262,8 +279,7 @@ func (s *Server) writePostReview(c *gin.Context, display string, obj any) {
 	}
 }
 
-func (s *Server) writeReviewError(c *gin.Context, display string, obj any) {
-	code := http.StatusInternalServerError
+func (s *Server) writeReviewError(c *gin.Context, display string, code int, obj any) {
 	if display == "html" {
 		c.Render(code,
 			render.HTML{
@@ -291,11 +307,15 @@ func (s *Server) loadRequest(reqUUID string) (*Request, error) {
 	return &request, nil
 }
 
-func (s *Server) saveResponse(c *gin.Context, response *Response) error {
+func (s *Server) saveResponse(response *Response, token string) error {
 	// try to load the request to make sure it exists and is valid
-	_, err := s.loadRequest(response.ReqUUID)
+	request, err := s.loadRequest(response.ReqUUID)
 	if err != nil {
 		return err
+	}
+
+	if request.ApprovalToken != token {
+		return fmt.Errorf("token for request %s is missing or invalid", request.UUID)
 	}
 
 	responseData, err := json.Marshal(response)
@@ -337,13 +357,25 @@ func (s *Server) runRequestHook(request *Request) error {
 
 func (s *Server) ReviewHTMLHandler(c *gin.Context) {
 	reqUUID := c.Param("request")
-
+	token := c.DefaultQuery("token", "")
 	request, err := s.loadRequest(reqUUID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{
 			"id":    reqUUID,
 			"error": err.Error(),
 		})
+		return
+	}
+
+	// This is a convenience for the user. We check this again when we go to write the approval.
+	if request.ApprovalToken != token {
+		s.writeReviewError(c,
+			"html",
+			http.StatusForbidden,
+			gin.H{
+				"UUID":  reqUUID,
+				"Error": errors.New("token is missing or invalid"),
+			})
 		return
 	}
 
@@ -355,6 +387,7 @@ func (s *Server) ReviewHTMLHandler(c *gin.Context) {
 			Name:     REVIEW_TMPL_NAME,
 			Data: gin.H{
 				"Request": *request,
+				"Token":   token,
 			},
 		},
 	)
